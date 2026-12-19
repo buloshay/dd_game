@@ -17,20 +17,6 @@ const $ = id => document.getElementById(id);
 let map, x, y, coins, key, step, seconds, deadline, timer, active;
 function render() {
 
-  $('board').replaceChildren(...map.flatMap((row,j) => row.map((tile,i) => {
-    const el = document.createElement('span');
-    const player = i === x && j === y;
-    const enemy = occupied(i,j);
-    el.className = 'tile ' + (player ? 'player' : enemy ? 'enemy' : ({ '#':'wall', T:'trap', E:'exit' })[tile] || '');
-    const glyph = player ? '♟' : enemy ? '👁' : ({C:'✦',K:'🔑',E:key?'🚪':'🔒',T:'▲'})[tile];
-    if (glyph) {
-      const token = document.createElement('span');
-      token.className = 'token' + (tile === 'C' && !player && !enemy ? ' coin' : '');
-      token.textContent = glyph;
-      el.append(token);
-    }
-    return el;
-  })));
   $('energy').textContent = `冲刺 ${energy} / 2`;
   $('dash').setAttribute('aria-pressed', String(armed));
   $('dash').textContent = armed ? '冲刺就绪 · 选方向' : '冲刺 · 空格';
@@ -113,3 +99,72 @@ window.addEventListener('keydown', event => {
 for (const button of document.querySelectorAll('[data-dir]')) button.onclick = () => move(...button.dataset.dir.split(',').map(Number));
 $('start').onclick = () => { reset(true); $('start').blur(); };
 reset(false);
+
+// Project world coordinates into an isometric scene, with independent height.
+const ctx = $('board').getContext('2d');
+const project = (x,y,z=0) => [480+(x-y)*48,135+(x+y)*22-z];
+function polygon(points,color) {
+  ctx.beginPath(); points.forEach(([x,y],i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+  ctx.closePath(); ctx.fillStyle=color; ctx.fill();
+}
+function oval(x,y,rx,ry,color) {
+  ctx.beginPath(); ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2); ctx.fillStyle=color; ctx.fill();
+}
+function block(x,y,w,d,bottom,top,colors) {
+  const a=project(x,y,top), b=project(x+w,y,top), c=project(x+w,y+d,top), e=project(x,y+d,top);
+  polygon([e,c,project(x+w,y+d,bottom),project(x,y+d,bottom)],colors[1]);
+  polygon([b,c,project(x+w,y+d,bottom),project(x+w,y,bottom)],colors[2]);
+  polygon([a,b,c,e],colors[0]);
+}
+const stone=[['#554966','#332b43','#41364f'],['#605270','#332b43','#41364f']];
+const walls=[['#917c9e','#584766','#706080'],['#a691ae','#584766','#706080']];
+function draw(now) {
+  ctx.clearRect(0,0,1200,670);
+  for(let depth=0;depth<21;depth++) for(let y0=0;y0<9;y0++) {
+    const x0=depth-y0, tile=map[y0][x0]; if(!tile) continue;
+    const variant=(x0+y0*3+x0*y0)%2;
+    block(x0,y0,.985,.985,-17,0,stone[variant]);
+    if(tile==='#') {
+      block(x0+.02,y0+.02,.94,.94,0,40,walls[variant]);
+      block(x0+.06,y0+.06,.86,.86,40,49,['#b7a0c0','#756181','#8c7798']);
+      continue;
+    }
+    const [px,py]=project(x0+.5,y0+.5);
+    if(tile==='C') {
+      const bob=Math.sin(now/180+x0)*5, width=5+13*Math.abs(Math.cos(now/300+x0));
+      oval(px,py,21,8,'#261f37');
+      oval(px+3,py-30+bob,width,21,'#a95a1d');
+      oval(px,py-32+bob,width,21,'#ffdc71');
+      oval(px,py-32+bob,width*.77,16,'#e89826');
+      polygon([[px,py-44+bob],[px+width*.55,py-32+bob],[px,py-20+bob],[px-width*.55,py-32+bob]],'#fff0a2');
+    }
+    if(tile==='T') {
+      for(const offset of [-15,0,15]) polygon([[px+offset-5,py+2],[px+offset,py-12],[px+offset+5,py+2]],'#ff997e');
+    }
+    if(tile==='K') {
+      oval(px,py-26,11,11,'#ffdc71'); oval(px,py-26,5,5,'#51426a');
+      ctx.fillStyle='#ffdc71';ctx.fillRect(px+8,py-29,23,6);ctx.fillRect(px+24,py-29,5,13);
+    }
+    if(tile==='E') {
+      block(x0+.08,y0+.08,.84,.84,0,8,['#81a38b','#455d53','#607f6e']);
+      ctx.fillStyle=key?'#88f4c5':'#aa775a';ctx.beginPath();ctx.roundRect(px-15,py-51,30,47,[15,15,2,2]);ctx.fill();
+      ctx.fillStyle='#2c2340';ctx.beginPath();ctx.roundRect(px-10,py-45,20,41,[10,10,1,1]);ctx.fill();
+    }
+    if(occupied(x0,y0)) {
+      const lift=Math.sin(now/125+x0)*5;
+      oval(px,py,23,8,'#291c34');
+      oval(px,py-23+lift,24,21,'#b64572');
+      oval(px-5,py-28+lift,19,16,'#f077a0');
+      oval(px-8,py-25+lift,4,6,'#321a36');oval(px+7,py-25+lift,4,6,'#321a36');
+    }
+    if(x0===x && y0===y) {
+      oval(px,py,23,9,'#291e35');
+      polygon([[px-19,py-3],[px-9,py-29],[px+10,py-29],[px+22,py-5],[px+5,py+4]],'#38aa9d');
+      oval(px,py-34,13,12,'#ffd0a8');
+      polygon([[px-20,py-37],[px+18,py-38],[px+7,py-43],[px+1,py-61],[px-9,py-43]],'#8ce2d0');
+      oval(px+4,py-34,2,3,'#302843');
+    }
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
