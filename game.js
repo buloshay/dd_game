@@ -21,7 +21,7 @@ function render() {
   $('dash').setAttribute('aria-pressed', String(armed));
   $('dash').textContent = armed ? '冲刺就绪 · 选方向' : '冲刺 · 空格';
   $('time').textContent = `⏱ ${seconds} 秒`;
-  $('coins').textContent = `🪙 ${coins} / 3`;
+  $('coins').textContent = `金币 ${coins} / 3`;
   $('key').textContent = key ? '🔑 已取得' : '🔑 未取得';
 }
 function reset(play) {
@@ -91,13 +91,34 @@ function toggleDash() {
   render();
 }
 $('dash').onclick = toggleDash;
+let held = null, repeatAt = 0;
+function hold(dir) {
+  held = dir;
+  repeatAt = performance.now() + 170;
+  move(...dir);
+}
+function release() { held = null; }
 window.addEventListener('keydown', event => {
-  if (active && event.code === 'Space' && !event.target.closest('button')) { event.preventDefault(); if (!event.repeat) toggleDash(); return; }
+  if (!active || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.code === 'Space' && !event.target.closest('button')) {
+    event.preventDefault(); if (!event.repeat) toggleDash(); return;
+  }
   const dir = directions.get(event.key.toLowerCase());
-  if (active && dir && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); move(...dir); }
+  if (dir) { event.preventDefault(); if (!event.repeat) hold(dir); }
 });
-for (const button of document.querySelectorAll('[data-dir]')) button.onclick = () => move(...button.dataset.dir.split(',').map(Number));
-$('start').onclick = () => { reset(true); $('start').blur(); };
+window.addEventListener('keyup', event => {
+  if (directions.get(event.key.toLowerCase()) === held) release();
+});
+window.addEventListener('blur', release);
+for (const button of document.querySelectorAll('[data-dir]')) {
+  const dir = button.dataset.dir.split(',').map(Number);
+  button.onpointerdown = event => {
+    event.preventDefault(); button.setPointerCapture(event.pointerId); hold(dir);
+  };
+  button.onpointerup = button.onpointercancel = button.onlostpointercapture = release;
+  button.onclick = event => { if (event.detail === 0) move(...dir); };
+}
+$('start').onclick = () => { release(); reset(true); $('start').blur(); };
 reset(false);
 
 // Project world coordinates into an isometric scene, with independent height.
@@ -119,14 +140,17 @@ function block(x,y,w,d,bottom,top,colors) {
 const stone=[['#554966','#332b43','#41364f'],['#605270','#332b43','#41364f']];
 const walls=[['#917c9e','#584766','#706080'],['#a691ae','#584766','#706080']];
 function draw(now) {
+  if (active && held && now >= repeatAt) { repeatAt = now + 170; move(...held); }
   ctx.clearRect(0,0,1200,670);
+  let playerPosition;
   for(let depth=0;depth<21;depth++) for(let y0=0;y0<9;y0++) {
     const x0=depth-y0, tile=map[y0][x0]; if(!tile) continue;
     const variant=(x0+y0*3+x0*y0)%2;
     block(x0,y0,.985,.985,-17,0,stone[variant]);
     if(tile==='#') {
-      block(x0+.02,y0+.02,.94,.94,0,40,walls[variant]);
-      block(x0+.06,y0+.06,.86,.86,40,49,['#b7a0c0','#756181','#8c7798']);
+      const height = x0 === 0 || y0 === 0 ? 38 : x0 === 12 || y0 === 8 ? 9 : 15;
+      block(x0+.02,y0+.02,.94,.94,0,height,walls[variant]);
+      block(x0+.06,y0+.06,.86,.86,height,height+4,['#b7a0c0','#756181','#8c7798']);
       continue;
     }
     const [px,py]=project(x0+.5,y0+.5);
@@ -157,13 +181,17 @@ function draw(now) {
       oval(px-5,py-28+lift,19,16,'#f077a0');
       oval(px-8,py-25+lift,4,6,'#321a36');oval(px+7,py-25+lift,4,6,'#321a36');
     }
-    if(x0===x && y0===y) {
+    if(x0===x && y0===y) playerPosition = [px,py];
+  }
+  if (playerPosition) {
+      const [px,py] = playerPosition;
+      oval(px,py+1,33,15,'#8ff2d4');
+      oval(px,py+1,29,12,'#3d5c66');
       oval(px,py,23,9,'#291e35');
       polygon([[px-19,py-3],[px-9,py-29],[px+10,py-29],[px+22,py-5],[px+5,py+4]],'#38aa9d');
       oval(px,py-34,13,12,'#ffd0a8');
       polygon([[px-20,py-37],[px+18,py-38],[px+7,py-43],[px+1,py-61],[px-9,py-43]],'#8ce2d0');
       oval(px+4,py-34,2,3,'#302843');
-    }
   }
   requestAnimationFrame(draw);
 }
