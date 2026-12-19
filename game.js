@@ -1,198 +1,100 @@
 'use strict';
-const layout = [
-  '#############',
-  '#P..#...C...#',
-  '#.#.#.#####.#',
-  '#C#...#...#.#',
-  '#.#####.#T#.#',
-  '#...T...#..K#',
-  '#.###.#####.#',
-  '#...#...C.TE#',
-  '#############',
-];
-const patrols = [[[5,5],[6,5],[7,5],[6,5]], [[9,7],[8,7],[7,7],[8,7]]];
-const occupied = (x,y) => patrols.some(path => { const [a,b] = path[step % path.length]; return x === a && y === b; });
-let energy, armed;
 const $ = id => document.getElementById(id);
-let map, x, y, coins, key, step, seconds, deadline, timer, active;
-function render() {
-
-  $('energy').textContent = `冲刺 ${energy} / 2`;
-  $('dash').setAttribute('aria-pressed', String(armed));
-  $('dash').textContent = armed ? '冲刺就绪 · 选方向' : '冲刺 · 空格';
-  $('time').textContent = `⏱ ${seconds} 秒`;
-  $('coins').textContent = `金币 ${coins} / 3`;
-  $('key').textContent = key ? '🔑 已取得' : '🔑 未取得';
+const canvas = $('scene'), c = canvas.getContext('2d');
+const cover = [{x:254,y:214,w:128,h:86},{x:579,y:210,w:120,h:84},{x:430,y:365,w:106,h:61}];
+const exits = [{x:92,y:438,label:'入口'},{x:865,y:438,label:'侧门'}];
+const gem = {x:480,y:145};
+const route = [[365,164],[755,164],[755,352],[195,352],[195,164]];
+const keys = new Set();
+let p,g,loot,coin,detect,result,point,flight,ripple,note,lockdown;
+function reset(){
+  keys.clear(); p={x:96,y:437,dx:1,dy:0}; g={x:365,y:164,a:0,i:1,wait:0};
+  loot=false;coin=1;detect=lockdown=0;result='';point=flight=ripple=null;
+  note='穿过金库拿到宝物；两侧都能撤离。'; updateHud();
 }
-function reset(play) {
-  clearInterval(timer);
-  map = layout.map(row => [...row]);
-  x = y = 1;
-  coins = step = 0;
-  key = false;
-  energy = 2;
-  armed = false;
-  seconds = 60;
-  active = play;
-  $('status').textContent = play ? '找到钥匙，赶在倒计时结束前逃出去。' : '准备好了就开始吧。';
-  $('start').textContent = play ? '重新开始' : '开始游戏';
-  if (play) {
-    deadline = performance.now() + 60000;
-    timer = setInterval(() => {
-      if (!checkTime()) return;
-      step++;
-      checkEnemy();
-      render();
-    }, 650);
-  }
-  render();
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function blocked(x,y,r=0){return x<55+r||x>905-r||y<105+r||y>490-r||cover.some(b=>x>b.x-r&&x<b.x+b.w+r&&y>b.y-r&&y<b.y+b.h+r);}
+function walk(e,dx,dy,r){if(!blocked(e.x+dx,e.y,r))e.x+=dx;if(!blocked(e.x,e.y+dy,r))e.y+=dy;}
+function ray(x,y,a,range){let d=0;for(;d<range;d+=5)if(blocked(x+Math.cos(a)*d,y+Math.sin(a)*d))break;return Math.min(d,range);}
+function angle(a){return Math.atan2(Math.sin(a),Math.cos(a));}
+function toss(target){
+  if(!coin||result)return;
+  const a=Math.atan2(target.y-p.y,target.x-p.x), d=ray(p.x,p.y,a,Math.min(220,dist(p,target)));
+  if(d<20){note='这里太近，试着朝开阔地面投币。';return;}
+  coin--;flight={x:p.x,y:p.y,to:{x:p.x+Math.cos(a)*(d-6),y:p.y+Math.sin(a)*(d-6)},t:0};
 }
-function finish(message) {
-  active = false;
-  clearInterval(timer);
-  $('status').textContent = message;
-  $('start').textContent = '再玩一次';
-  render();
+function updateHud(){
+  $('mission').textContent=loot?'目标：撤离':'目标：拿到宝物';
+  $('coin').textContent=`铜币 × ${coin}`;
+  $('alert').textContent=result|| (detect>.08?`被发现 ${Math.ceil(detect*100)}%`:loot?'警铃已响':point?'守卫正在调查':'未被发现');
+  $('status').textContent=note;
+  $('toss').disabled=!coin||!!result;
 }
-function checkTime() {
-  seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
-  if (!seconds) finish('时间到了！再试一次吧。');
-  return seconds > 0;
+function step(dt){
+  if(result)return;
+  const dx=+(keys.has('d')||keys.has('arrowright'))-+(keys.has('a')||keys.has('arrowleft'));
+  const dy=+(keys.has('s')||keys.has('arrowdown'))-+(keys.has('w')||keys.has('arrowup'));
+  if(dx||dy){const m=Math.hypot(dx,dy);p.dx=dx/m;p.dy=dy/m;walk(p,p.dx*190*dt,p.dy*190*dt,12);}
+  if(!loot&&dist(p,gem)<29){loot=true;lockdown=2.4;note='警铃响了！入口将短暂落锁，侧门一直开放。';}
+  if(lockdown>0){lockdown-=dt;if(lockdown<=0)note='入口解锁，两扇门都可以撤离。';}
+  if(loot&&exits.some((e,i)=>(i||lockdown<=0)&&dist(p,e)<34)){result='行动成功';note='宝物已经到手。重开试试另一扇门，或不投币通关。';return;}
+  if(flight){flight.t+=dt/.42;if(flight.t>=1){point=flight.to;ripple={...point,t:0};flight=null;g.wait=0;note='守卫听到了落地声；趁它转身移动。';}}
+  if(ripple){ripple.t+=dt;if(ripple.t>1.1)ripple=null;}
+  const a=Math.atan2(p.y-g.y,p.x-g.x), distance=dist(p,g), range=loot?245:195;
+  const visible=distance<range&&Math.abs(angle(a-g.a))<.52&&ray(g.x,g.y,a,distance)>=distance;
+  detect=clamp(detect+(visible?dt*(loot?1.65:1.25):-dt*1.1),0,1);
+  if(detect>=1||distance<20){result='行动失败';note='被守卫抓住了。试着利用掩体挡住视线，或先投币再过走廊。';return;}
+  if(visible){g.a+=angle(a-g.a)*Math.min(1,dt*9);return;}
+  if(g.wait>0){g.wait-=dt;if(g.wait<=0&&point)point=null;return;}
+  const target=point||{x:route[g.i][0],y:route[g.i][1]};
+  if(dist(g,target)<13){if(!point)g.i=(g.i+1)%route.length;g.wait=point?1.35:.35;return;}
+  // A small navigation grid lets the guard route around furniture to a sound.
+  if(!g.next||g.repath<=0){g.next=waypoint(g,target);g.repath=.24;}
+  g.repath-=dt;
+  const next=g.next||target, heading=Math.atan2(next.y-g.y,next.x-g.x);
+  g.a+=angle(heading-g.a)*Math.min(1,dt*9);
+  const speed=(loot?112:86)*dt;
+  walk(g,Math.cos(heading)*speed,Math.sin(heading)*speed,10);
 }
-function checkEnemy() {
-  if (occupied(x,y)) {
-    finish('被巡逻怪抓住了！');
-    return true;
-  }
-  return false;
+function waypoint(from,to){
+  const a=Math.atan2(to.y-from.y,to.x-from.x), d=dist(from,to);
+  if(ray(from.x,from.y,a,d+10)>=d+10&&!cover.some(b=>{for(let t=0;t<=1;t+=.08){const x=from.x+(to.x-from.x)*t,y=from.y+(to.y-from.y)*t;if(x>b.x-12&&x<b.x+b.w+12&&y>b.y-12&&y<b.y+b.h+12)return true;}return false;}))return to;
+  const nodes=[];for(let y=125;y<=475;y+=25)for(let x=75;x<=885;x+=25)if(!blocked(x,y,12))nodes.push({x,y});
+  const nearest=o=>nodes.reduce((best,n)=>dist(o,n)<dist(o,best)?n:best,nodes[0]);
+  const start=nearest(from), end=nearest(to), q=[start], seen=new Map([[start,null]]);
+  for(let i=0;i<q.length;i++){const n=q[i];if(n===end)break;for(const k of nodes)if(!seen.has(k)&&Math.abs(k.x-n.x)+Math.abs(k.y-n.y)===25){seen.set(k,n);q.push(k);}}
+  if(!seen.has(end)||end===start)return to;
+  let n=end;while(seen.get(n)!==start)n=seen.get(n);return n;
 }
-function move(dx,dy) {
-  if (!active || !checkTime()) return;
-  const first = map[y+dy]?.[x+dx];
-  const jump = armed && energy > 0;
-  if (!first || first === '#' || (jump && first === 'E')) return;
-  const distance = jump ? 2 : 1;
-  const tile = map[y+dy*distance]?.[x+dx*distance];
-  if (!tile || tile === '#') return;
-  if (tile === 'E' && !key) { $('status').textContent = '出口锁着，先找钥匙。'; return; }
-  x += dx*distance; y += dy*distance;
-  if (jump) { energy--; armed = false; }
-  if (checkEnemy()) return;
-  if (tile === 'T') { deadline -= 5000; map[y][x] = '.'; if (!checkTime()) return; $('status').textContent = '踩到了尖刺，扣除 5 秒！'; }
-  if (tile === 'C') { coins++; energy = Math.min(2,energy+1); map[y][x] = '.'; $('status').textContent = '捡到金币，补充一次冲刺。'; }
-  if (tile === 'K') { key = true; map[y][x] = '.'; $('status').textContent = '钥匙到手！现在去出口。'; }
-  if (tile === 'E') { finish(`成功逃脱！${'★'.repeat(coins)}${'☆'.repeat(3-coins)} · 收集了 ${coins} / 3 枚金币，剩余 ${seconds} 秒。`); return; }
-  render();
+function ellipse(x,y,rx,ry,color){c.fillStyle=color;c.beginPath();c.ellipse(x,y,rx,ry,0,0,Math.PI*2);c.fill();}
+function rect(x,y,w,h,color){c.fillStyle=color;c.fillRect(x,y,w,h);}
+function text(s,x,y,color,size=15){c.font=`bold ${size}px system-ui`;c.textAlign='center';c.fillStyle=color;c.fillText(s,x,y);}
+function person(e,enemy){
+  ellipse(e.x,e.y+4,18,8,'#10191a99');
+  ellipse(e.x,e.y-8,14,18,enemy?'#9d4b42':'#369b85');
+  ellipse(e.x,e.y-22,10,10,enemy?'#e9a078':'#ded7b5');
+  ellipse(e.x+Math.cos(enemy?e.a:Math.atan2(e.dy,e.dx))*7,e.y-23+Math.sin(enemy?e.a:Math.atan2(e.dy,e.dx))*4,5,4,enemy?'#622b29':'#19574f');
+  if(enemy&&detect>.08){text('!',e.x,e.y-38,'#ffbc66',20);rect(e.x-17,e.y-33,34,3,'#442924');rect(e.x-17,e.y-33,34*detect,3,'#ffb069');}
 }
-const directions = new Map([['arrowup',[0,-1]],['w',[0,-1]],['arrowdown',[0,1]],['s',[0,1]],['arrowleft',[-1,0]],['a',[-1,0]],['arrowright',[1,0]],['d',[1,0]]]);
-function toggleDash() {
-  if (!active || !energy) return;
-  armed = !armed;
-  render();
+function draw(now){
+  rect(0,0,960,560,'#10191c');rect(48,98,864,400,'#293b3b');
+  for(let y=100;y<490;y+=26)for(let x=55;x<900;x+=38)rect(x,y,36,24,(x+y)%3?'#344747':'#3a4b49');
+  rect(46,71,868,31,'#58645d');rect(46,65,868,12,'#89917b');rect(47,101,8,395,'#66746b');rect(905,101,8,395,'#66746b');rect(47,493,866,11,'#53665f');
+  for(const x of [92,288,480,672,868]){const light=c.createRadialGradient(x,103,4,x,103,94);light.addColorStop(0,'#f8c17460');light.addColorStop(1,'#f8c17400');rect(x-94,65,188,135,light);ellipse(x,83,7,4,'#ffcf83');}
+  c.beginPath();c.moveTo(g.x,g.y);for(let i=0;i<=36;i++){const a=g.a-.52+i*1.04/36,d=ray(g.x,g.y,a,loot?245:195);c.lineTo(g.x+Math.cos(a)*d,g.y+Math.sin(a)*d);}c.closePath();c.fillStyle=detect>.12?'#ff70474e':'#ffce7540';c.fill();
+  exits.forEach((e,i)=>{const open=i||lockdown<=0;ellipse(e.x,e.y,31,22,loot&&open?'#62e5b754':'#162829');c.strokeStyle=open?'#81baa2':'#e48264';c.lineWidth=2;c.beginPath();c.ellipse(e.x,e.y,28,19,0,0,7);c.stroke();text(open?e.label:'封锁中',e.x,e.y+5,open?'#d0eed9':'#ffad89');});
+  ellipse(gem.x,gem.y+3,30,16,'#17282a');ellipse(gem.x,gem.y-3,24,12,'#698177');
+  if(!loot){const y=gem.y-20+Math.sin(now/240)*4; c.beginPath();c.moveTo(480,y-13);c.lineTo(493,y);c.lineTo(480,y+15);c.lineTo(467,y);c.closePath();c.fillStyle='#ffce72';c.fill();text('宝物',480,gem.y-42,'#f7d79a');}
+  const layers=cover.map(b=>({y:b.y+b.h,draw(){rect(b.x+7,b.y+7,b.w+10,b.h+8,'#12242488');rect(b.x,b.y-22,b.w,b.h,'#6e6752');rect(b.x,b.y+b.h-22,b.w,22,'#444539');rect(b.x+4,b.y-18,b.w-8,b.h-8,'#82765a');for(let x=b.x+14;x<b.x+b.w;x+=21)rect(x,b.y-15,1,b.h-15,'#a28c6355');}}));
+  layers.push({y:p.y,draw:()=>person(p,false)},{y:g.y,draw:()=>person(g,true)});layers.sort((a,b)=>a.y-b.y).forEach(o=>o.draw());
+  if(flight){const t=flight.t;ellipse(flight.x+(flight.to.x-flight.x)*t,flight.y+(flight.to.y-flight.y)*t-Math.sin(t*Math.PI)*38,8,5,'#ffcc71');}
+  if(ripple){c.beginPath();c.arc(ripple.x,ripple.y,6+ripple.t*85,0,7);c.strokeStyle=`rgba(255,204,113,${Math.max(0,1-ripple.t/1.1)})`;c.stroke();ellipse(ripple.x,ripple.y,7,4,'#eeb961');}
+  if(result){rect(272,224,416,91,'#102022ec');text(result,480,264,'#ffdda6',28);text('点击「重新开始」或按 R',480,291,'#c1d6ca');}
 }
-$('dash').onclick = toggleDash;
-let held = null, repeatAt = 0;
-function hold(dir) {
-  held = dir;
-  repeatAt = performance.now() + 170;
-  move(...dir);
-}
-function release() { held = null; }
-window.addEventListener('keydown', event => {
-  if (!active || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (event.code === 'Space' && !event.target.closest('button')) {
-    event.preventDefault(); if (!event.repeat) toggleDash(); return;
-  }
-  const dir = directions.get(event.key.toLowerCase());
-  if (dir) { event.preventDefault(); if (!event.repeat) hold(dir); }
-});
-window.addEventListener('keyup', event => {
-  if (directions.get(event.key.toLowerCase()) === held) release();
-});
-window.addEventListener('blur', release);
-for (const button of document.querySelectorAll('[data-dir]')) {
-  const dir = button.dataset.dir.split(',').map(Number);
-  button.onpointerdown = event => {
-    event.preventDefault(); button.setPointerCapture(event.pointerId); hold(dir);
-  };
-  button.onpointerup = button.onpointercancel = button.onlostpointercapture = release;
-  button.onclick = event => { if (event.detail === 0) move(...dir); };
-}
-$('start').onclick = () => { release(); reset(true); $('start').blur(); };
-reset(false);
-
-// Project world coordinates into an isometric scene, with independent height.
-const ctx = $('board').getContext('2d');
-const project = (x,y,z=0) => [480+(x-y)*48,135+(x+y)*22-z];
-function polygon(points,color) {
-  ctx.beginPath(); points.forEach(([x,y],i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
-  ctx.closePath(); ctx.fillStyle=color; ctx.fill();
-}
-function oval(x,y,rx,ry,color) {
-  ctx.beginPath(); ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2); ctx.fillStyle=color; ctx.fill();
-}
-function block(x,y,w,d,bottom,top,colors) {
-  const a=project(x,y,top), b=project(x+w,y,top), c=project(x+w,y+d,top), e=project(x,y+d,top);
-  polygon([e,c,project(x+w,y+d,bottom),project(x,y+d,bottom)],colors[1]);
-  polygon([b,c,project(x+w,y+d,bottom),project(x+w,y,bottom)],colors[2]);
-  polygon([a,b,c,e],colors[0]);
-}
-const stone=[['#554966','#332b43','#41364f'],['#605270','#332b43','#41364f']];
-const walls=[['#917c9e','#584766','#706080'],['#a691ae','#584766','#706080']];
-function draw(now) {
-  if (active && held && now >= repeatAt) { repeatAt = now + 170; move(...held); }
-  ctx.clearRect(0,0,1200,670);
-  let playerPosition;
-  for(let depth=0;depth<21;depth++) for(let y0=0;y0<9;y0++) {
-    const x0=depth-y0, tile=map[y0][x0]; if(!tile) continue;
-    const variant=(x0+y0*3+x0*y0)%2;
-    block(x0,y0,.985,.985,-17,0,stone[variant]);
-    if(tile==='#') {
-      const height = x0 === 0 || y0 === 0 ? 38 : x0 === 12 || y0 === 8 ? 9 : 15;
-      block(x0+.02,y0+.02,.94,.94,0,height,walls[variant]);
-      block(x0+.06,y0+.06,.86,.86,height,height+4,['#b7a0c0','#756181','#8c7798']);
-      continue;
-    }
-    const [px,py]=project(x0+.5,y0+.5);
-    if(tile==='C') {
-      const bob=Math.sin(now/180+x0)*5, width=5+13*Math.abs(Math.cos(now/300+x0));
-      oval(px,py,21,8,'#261f37');
-      oval(px+3,py-30+bob,width,21,'#a95a1d');
-      oval(px,py-32+bob,width,21,'#ffdc71');
-      oval(px,py-32+bob,width*.77,16,'#e89826');
-      polygon([[px,py-44+bob],[px+width*.55,py-32+bob],[px,py-20+bob],[px-width*.55,py-32+bob]],'#fff0a2');
-    }
-    if(tile==='T') {
-      for(const offset of [-15,0,15]) polygon([[px+offset-5,py+2],[px+offset,py-12],[px+offset+5,py+2]],'#ff997e');
-    }
-    if(tile==='K') {
-      oval(px,py-26,11,11,'#ffdc71'); oval(px,py-26,5,5,'#51426a');
-      ctx.fillStyle='#ffdc71';ctx.fillRect(px+8,py-29,23,6);ctx.fillRect(px+24,py-29,5,13);
-    }
-    if(tile==='E') {
-      block(x0+.08,y0+.08,.84,.84,0,8,['#81a38b','#455d53','#607f6e']);
-      ctx.fillStyle=key?'#88f4c5':'#aa775a';ctx.beginPath();ctx.roundRect(px-15,py-51,30,47,[15,15,2,2]);ctx.fill();
-      ctx.fillStyle='#2c2340';ctx.beginPath();ctx.roundRect(px-10,py-45,20,41,[10,10,1,1]);ctx.fill();
-    }
-    if(occupied(x0,y0)) {
-      const lift=Math.sin(now/125+x0)*5;
-      oval(px,py,23,8,'#291c34');
-      oval(px,py-23+lift,24,21,'#b64572');
-      oval(px-5,py-28+lift,19,16,'#f077a0');
-      oval(px-8,py-25+lift,4,6,'#321a36');oval(px+7,py-25+lift,4,6,'#321a36');
-    }
-    if(x0===x && y0===y) playerPosition = [px,py];
-  }
-  if (playerPosition) {
-      const [px,py] = playerPosition;
-      oval(px,py+1,33,15,'#8ff2d4');
-      oval(px,py+1,29,12,'#3d5c66');
-      oval(px,py,23,9,'#291e35');
-      polygon([[px-19,py-3],[px-9,py-29],[px+10,py-29],[px+22,py-5],[px+5,py+4]],'#38aa9d');
-      oval(px,py-34,13,12,'#ffd0a8');
-      polygon([[px-20,py-37],[px+18,py-38],[px+7,py-43],[px+1,py-61],[px-9,py-43]],'#8ce2d0');
-      oval(px+4,py-34,2,3,'#302843');
-  }
-  requestAnimationFrame(draw);
-}
-requestAnimationFrame(draw);
+window.addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='r'){reset();return;}if(k===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();if(!e.repeat)toss({x:p.x+p.dx*190,y:p.y+p.dy*190});}if(['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright'].includes(k)){e.preventDefault();keys.add(k);}});
+window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));window.addEventListener('blur',()=>keys.clear());
+for(const b of document.querySelectorAll('[data-key]')){b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);keys.add(b.dataset.key);};b.onlostpointercapture=b.onpointerup=b.onpointercancel=()=>keys.delete(b.dataset.key);}
+canvas.onclick=e=>{const r=canvas.getBoundingClientRect();toss({x:(e.clientX-r.left)*960/r.width,y:(e.clientY-r.top)*560/r.height});};
+$('restart').onclick=()=>{reset();$('restart').blur();};$('toss').onclick=()=>{note='点击地面选择落点，或按空格向前投币。';$('toss').blur();};
+reset();let last=performance.now();function frame(now){step(Math.min(.033,(now-last)/1000));last=now;draw(now);updateHud();requestAnimationFrame(frame);}requestAnimationFrame(frame);
